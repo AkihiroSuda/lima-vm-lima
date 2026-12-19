@@ -246,6 +246,59 @@ func TestPrintInstanceTableDynamicWidths(t *testing.T) {
 	}
 }
 
+// for width 30, the different arch is hidden before the different type
+var tableTwo30 = "NAME    STATUS     VMTYPE\n" +
+	"foo     Stopped    qemu\n" +
+	"bar     Stopped    vz\n"
+
+func TestPrintInstanceTableTwo30(t *testing.T) {
+	var buf bytes.Buffer
+	instance1 := instance
+	instance1.Name = "foo"
+	instance1.VMType = limatype.QEMU
+	instance1.Arch = limatype.X8664
+	instance2 := instance
+	instance2.Name = "bar"
+	instance2.VMType = limatype.VZ
+	instance2.Arch = limatype.AARCH64
+	instances := []*limatype.Instance{&instance1, &instance2}
+	options := PrintOptions{TerminalWidth: 30}
+	err := PrintInstances(&buf, instances, "table", &options)
+	assert.NilError(t, err)
+	assert.Equal(t, tableTwo30, buf.String())
+}
+
+// Regression test for https://github.com/lima-vm/lima/issues/6038:
+// the lines must not overflow the terminal width, as long as NAME and STATUS fit.
+func TestPrintInstanceTableNarrow(t *testing.T) {
+	instance1 := instance
+	instance1.Name = "ubuntu-24.04"
+	instance1.Status = limatype.StatusRunning
+	instance1.VMType = limatype.QEMU
+	instance1.Arch = limatype.X8664
+	instance1.SSHLocalPort = 60001
+	instance1.CPUs = 4
+	instance1.Memory = 4 * 1024 * 1024 * 1024
+	instance1.Disk = 100 * 1024 * 1024 * 1024
+	instance1.Dir = filepath.Join("lima", "ubuntu-24.04")
+	instance2 := instance1
+	instance2.Name = "default"
+	instance2.VMType = limatype.VZ
+	instance2.Arch = limatype.AARCH64
+	instances := []*limatype.Instance{&instance1, &instance2}
+	const minWidth = len("ubuntu-24.04    Running")
+	for width := minWidth; width <= 130; width++ {
+		var buf bytes.Buffer
+		options := PrintOptions{TerminalWidth: width}
+		assert.NilError(t, PrintInstances(&buf, instances, "table", &options))
+		output := buf.String()
+		assert.Assert(t, strings.HasPrefix(output, "NAME            STATUS"), "width=%d: %q", width, output)
+		for line := range strings.Lines(output) {
+			assert.Assert(t, len(strings.TrimSuffix(line, "\n")) <= width, "width=%d: line overflows: %q", width, line)
+		}
+	}
+}
+
 func TestTableHidingRules(t *testing.T) {
 	for _, rule := range tableHidingRules {
 		assert.Assert(t, slices.ContainsFunc(tableColumns, func(col tableColumn) bool { return col.header == rule.header }),
